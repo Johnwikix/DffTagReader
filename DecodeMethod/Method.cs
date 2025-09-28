@@ -28,88 +28,94 @@ namespace DffTagReader.DecodeMethod
         // Parses a picture frame (APIC/PIC)
         public static Id3v2Picture DecodeApicFrame(byte[] frameData, byte majorVersion)
         {
-            if (frameData.Length < 5) return null;
-
-            int offset = 0;
-
-            byte textEncoding = frameData[offset++];
-            Encoding encoding = GetEncodingFromByte(textEncoding);
-
-            string mimeType;
-            if (majorVersion >= 3)
+            try
             {
-                int nullIndex = Array.IndexOf(frameData, (byte)0, offset);
-                if (nullIndex == -1) return null;
+                if (frameData.Length < 5) return null;
 
-                mimeType = Encoding.ASCII.GetString(frameData, offset, nullIndex - offset);
-                offset = nullIndex + 1;
-            }
-            else
-            {
-                if (offset + 3 > frameData.Length) return null;
-                string imageFormat = Encoding.ASCII.GetString(frameData, offset, 3);
-                mimeType = imageFormat.ToLower() switch
-                {
-                    "png" => "image/png",
-                    "jpg" => "image/jpeg",
-                    "jpeg" => "image/jpeg",
-                    _ => $"image/{imageFormat.ToLower()}"
-                };
-                offset += 3;
-            }
+                int offset = 0;
 
-            if (offset >= frameData.Length) return null;
-            byte pictureType = frameData[offset++];
+                byte textEncoding = frameData[offset++];
+                Encoding encoding = GetEncodingFromByte(textEncoding);
 
-            string description = "";
-            if (textEncoding == 1)
-            {
-                int nullIndex = -1;
-                for (int i = offset; i < frameData.Length - 1; i += 2)
+                string mimeType;
+                if (majorVersion >= 3)
                 {
-                    if (frameData[i] == 0 && frameData[i + 1] == 0)
-                    {
-                        nullIndex = i;
-                        break;
-                    }
-                }
+                    int nullIndex = Array.IndexOf(frameData, (byte)0, offset);
+                    if (nullIndex == -1) return null;
 
-                if (nullIndex != -1)
-                {
-                    description = encoding.GetString(frameData, offset, nullIndex - offset);
-                    offset = nullIndex + 2;
-                }
-                else
-                {
-                    offset = frameData.Length;
-                }
-            }
-            else
-            {
-                int nullIndex = Array.IndexOf(frameData, (byte)0, offset);
-                if (nullIndex != -1)
-                {
-                    description = encoding.GetString(frameData, offset, nullIndex - offset);
+                    mimeType = Encoding.ASCII.GetString(frameData, offset, nullIndex - offset);
                     offset = nullIndex + 1;
                 }
                 else
                 {
-                    offset = frameData.Length;
+                    if (offset + 3 > frameData.Length) return null;
+                    string imageFormat = Encoding.ASCII.GetString(frameData, offset, 3);
+                    mimeType = imageFormat.ToLower() switch
+                    {
+                        "png" => "image/png",
+                        "jpg" => "image/jpeg",
+                        "jpeg" => "image/jpeg",
+                        _ => $"image/{imageFormat.ToLower()}"
+                    };
+                    offset += 3;
                 }
+
+                if (offset >= frameData.Length) return null;
+                byte pictureType = frameData[offset++];
+
+                string description = "";
+                if (textEncoding == 1)
+                {
+                    int nullIndex = -1;
+                    for (int i = offset; i < frameData.Length - 1; i += 2)
+                    {
+                        if (frameData[i] == 0 && frameData[i + 1] == 0)
+                        {
+                            nullIndex = i;
+                            break;
+                        }
+                    }
+
+                    if (nullIndex != -1)
+                    {
+                        description = encoding.GetString(frameData, offset, nullIndex - offset);
+                        offset = nullIndex + 2;
+                    }
+                    else
+                    {
+                        offset = frameData.Length;
+                    }
+                }
+                else
+                {
+                    int nullIndex = Array.IndexOf(frameData, (byte)0, offset);
+                    if (nullIndex != -1)
+                    {
+                        description = encoding.GetString(frameData, offset, nullIndex - offset);
+                        offset = nullIndex + 1;
+                    }
+                    else
+                    {
+                        offset = frameData.Length;
+                    }
+                }
+
+                if (offset >= frameData.Length) return null;
+
+                byte[] imageData = new byte[frameData.Length - offset];
+                Array.Copy(frameData, offset, imageData, 0, imageData.Length);
+
+                return new Id3v2Picture
+                {
+                    MimeType = mimeType,
+                    PictureType = pictureType,
+                    Description = description.Trim('\0'),
+                    ImageData = imageData
+                };
             }
-
-            if (offset >= frameData.Length) return null;
-
-            byte[] imageData = new byte[frameData.Length - offset];
-            Array.Copy(frameData, offset, imageData, 0, imageData.Length);
-
-            return new Id3v2Picture
-            {
-                MimeType = mimeType,
-                PictureType = pictureType,
-                Description = description.Trim('\0'),
-                ImageData = imageData
-            };
+            catch {
+                return new Id3v2Picture();
+            }
         }
 
         /// <summary>
@@ -246,22 +252,28 @@ namespace DffTagReader.DecodeMethod
         // --- Core: Search for ID3v2 Header within a file region ---
         public static long FindId3v2Header(FileStream stream, long startOffset, long endOffset, long searchBufferLength = 4 * 1024 * 1024)
         {
-            long searchLength = endOffset - startOffset;
-            if (searchLength < 10) return -1;
-
-            int bufferSize = (int)Math.Min(searchLength, searchBufferLength);
-            byte[] buffer = new byte[bufferSize];
-            stream.Seek(startOffset, SeekOrigin.Begin);
-            int bytesRead = stream.Read(buffer, 0, bufferSize);
-
-            if (bytesRead < 3) return -1;
-
-            for (int i = 0; i <= bytesRead - 3; i++)
+            try
             {
-                if (buffer[i] == 'I' && buffer[i + 1] == 'D' && buffer[i + 2] == '3')
+                long searchLength = endOffset - startOffset;
+                if (searchLength < 10) return -1;
+
+                int bufferSize = (int)Math.Min(searchLength, searchBufferLength);
+                byte[] buffer = new byte[bufferSize];
+                stream.Seek(startOffset, SeekOrigin.Begin);
+                int bytesRead = stream.Read(buffer, 0, bufferSize);
+
+                if (bytesRead < 3) return -1;
+
+                for (int i = 0; i <= bytesRead - 3; i++)
                 {
-                    return startOffset + i;
+                    if (buffer[i] == 'I' && buffer[i + 1] == 'D' && buffer[i + 2] == '3')
+                    {
+                        return startOffset + i;
+                    }
                 }
+            }
+            catch {
+                return -1;
             }
             return -1;
         }
@@ -269,6 +281,8 @@ namespace DffTagReader.DecodeMethod
         // Checks if a frame ID is a standard text frame (T***, excluding TXXX)
         public static bool IsTextFrame(string frameId)
         {
+            if (string.IsNullOrEmpty(frameId))
+                return false;
             return frameId.StartsWith("T") && !frameId.Equals("TXXX");
         }
 
@@ -316,11 +330,9 @@ namespace DffTagReader.DecodeMethod
                     }
                 }
             }
-            catch
-            {
+            finally {
+                stream.Seek(currentPos, SeekOrigin.Begin);                
             }
-
-            stream.Seek(currentPos, SeekOrigin.Begin);
             return -1;
         }
 
